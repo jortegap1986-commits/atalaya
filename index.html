@@ -885,6 +885,12 @@ details.explain .body { margin-top: 8px; font-size: 13px; color: var(--ink-2); l
         <label class="fld"><span>Horizonte de las operaciones</span>
           <select id="acHorizon"><option value="intra">Intradía (cierre por tiempo 2 días)</option><option value="scalping">Corto (cierre por tiempo 6 h)</option></select></label>
         <div style="display:flex; align-items:end"><button class="btn ghost sm" id="autoScanNow" style="width:100%">🔎 Escanear una vez ahora</button></div>
+        <label class="switch" style="grid-column:1/-1" title="Solo LONG con BTC sobre su media de 200 horas; solo SHORT debajo. En la auditoría con datos reales (6 pares, ~80 días) este filtro convirtió −21R en +4R y redujo el drawdown a la mitad.">
+          <input type="checkbox" id="acRegime" checked><span class="sl-track"></span><span class="tiny" style="font-weight:700">🌊 Filtro de régimen BTC <span class="h-note">(validado en auditoría — recomendado)</span></span></label>
+        <label class="switch" style="grid-column:1/-1" title="En la auditoría, la estrategia PULLBACK perdió de forma consistente (PF 0.55 en 67 operaciones, en ambos subperíodos). Por defecto el motor no la opera.">
+          <input type="checkbox" id="acPullback"><span class="sl-track"></span><span class="tiny" style="font-weight:700">Permitir setups PULLBACK <span class="h-note">(la auditoría los descarta: PF 0.55)</span></span></label>
+        <label class="switch" style="grid-column:1/-1" title="Incluso operando a favor del régimen, los SHORT rindieron PF 0.67 en la auditoría (los LONG: PF 1.90). Además, la testnet spot no puede ejecutarlos. En régimen bajista el motor simplemente espera — no operar sin ventaja es preservar capital.">
+          <input type="checkbox" id="acShorts"><span class="sl-track"></span><span class="tiny" style="font-weight:700">Permitir SHORT <span class="h-note">(la auditoría los descarta: PF 0.67 vs 1.90 de los LONG)</span></span></label>
       </div>
       <div class="tiny section-gap">El tamaño de cada operación usa el riesgo por operación configurado en Posiciones. Opera solo cripto: es el único mercado con datos gratuitos en tiempo real; en acciones la autonomía con datos retrasados sería apostar a ciegas.</div>
     </div>
@@ -1020,6 +1026,28 @@ details.explain .body { margin-top: 8px; font-size: 13px; color: var(--ink-2); l
     <div class="panel">
       <h3>6 · Sentimiento y noticias</h3>
       <div id="ctrlSenti"><span class="tiny">—</span></div>
+    </div>
+  </div>
+
+  <div class="panel section-gap" style="border:2px solid #d7e2fb">
+    <h3>🔬 Auditoría del motor <span class="h-note">septiembre 2026 · motor real sobre datos reales de Binance · 6 pares × 2 temporalidades × ~80 días · 96 backtests</span></h3>
+    <div class="grid g2">
+      <div>
+        <div class="tbl-wrap"><table class="tf-table">
+          <thead><tr><th>Configuración del motor</th><th class="num">Resultado</th><th class="num">PF</th><th class="num">DD máx</th></tr></thead>
+          <tbody>
+            <tr><td>Motor original (sin filtros)</td><td class="num down">−21.3 R</td><td class="num down">0.83</td><td class="num">25.2 R</td></tr>
+            <tr><td>+ Filtro de régimen BTC</td><td class="num up">+4.1 R</td><td class="num">1.05</td><td class="num">9.1 R</td></tr>
+            <tr><td><b>+ Régimen y sin PULLBACK (actual)</b></td><td class="num up"><b>+20.0 R</b></td><td class="num up"><b>1.32</b></td><td class="num up"><b>7.4 R</b></td></tr>
+            <tr><td>&nbsp;&nbsp;└ solo los LONG de esa config</td><td class="num up">+29.6 R</td><td class="num up">1.90</td><td class="num up">5.8 R</td></tr>
+          </tbody>
+        </table></div>
+        <div class="tiny section-gap">194 → 110 operaciones: menos operaciones, mejor calidad. En el subperíodo de validación (últimas ~5 semanas, no usado para elegir la config): +42.1R, PF 2.28, 62% de acierto.</div>
+      </div>
+      <div>
+        <div class="alert green" style="margin-bottom:10px">✅ <div><b>Lo que cambió en el motor con esta evidencia:</b> filtro de régimen BTC (solo largos con BTC sobre su EMA200-1H), PULLBACK excluido (PF 0.55), SHORT excluidos (PF 0.67 vs 1.90 de los largos), trailing 1.2R confirmado (23 de 79 salidas por stop fueron con ganancia protegida). Todos con interruptor en Autónoma por si quieres revertirlos.</div></div>
+        <div class="alert" style="margin:0">⚠️ <div><b>Lo honesto:</b> en el peor subperíodo (junio–julio, mercado hostil) incluso la mejor configuración perdió (−22R): los filtros redujeron el daño a la mitad, no lo eliminaron. Ninguna configuración gana siempre — por eso el Guardián sigue siendo la única garantía real. Una auditoría es una foto del pasado: se repetirá periódicamente.</div></div>
+      </div>
     </div>
   </div>
 
@@ -2073,14 +2101,25 @@ async function getFuturesData(symbol) {
 let btcContextCache = null, btcContextAt = 0;
 async function getBtcContext(force = false) {
   if (!force && btcContextCache && Date.now() - btcContextAt < 5 * 60000) return btcContextCache;
-  const [k4, k1d] = await Promise.all([getKlines('BTCUSDT', '4h', 300), getKlines('BTCUSDT', '1d', 250)]);
+  const [k4, k1d, k1h] = await Promise.all([getKlines('BTCUSDT', '4h', 300), getKlines('BTCUSDT', '1d', 250), getKlines('BTCUSDT', '1h', 260)]);
   const a4 = E.analyzeTimeframe(k4);
   const a1d = E.analyzeTimeframe(k1d);
+  // Régimen BTC: precio vs EMA200 en 1H. Validado en la auditoría (sept 2026):
+  // operar solo a favor del régimen convirtió −21R en +4R y redujo el drawdown
+  // a la mitad en 80 días reales de 6 pares.
+  let regime = null;
+  try {
+    const closes = k1h.map(k => k.c);
+    const kf = 2 / 201; let ema = closes[0];
+    for (let i = 1; i < closes.length; i++) ema = closes[i] * kf + ema * (1 - kf);
+    regime = closes[closes.length - 1] > ema ? 'alcista' : 'bajista';
+    window.btcRegime = { state: regime, price: closes[closes.length - 1], ema200h1: ema, at: Date.now() };
+  } catch (e) { }
   btcContextCache = {
     trend4h: a4.trend, trend1d: a1d.trend,
     price: a4.price, atrPct4h: a4.atrPct,
     highVol: a4.atrPct != null && a4.atrPct > 2.2,
-    rsi4h: a4.rsi, change: null,
+    rsi4h: a4.rsi, change: null, regime,
   };
   btcContextAt = Date.now();
   return btcContextCache;
@@ -2271,7 +2310,18 @@ function renderAnalysis(container, res, { onUseCalc, onPropose } = {}) {
   const setupTxt = res.setup ? `${res.setup.name} — ${res.setup.detail}` : 'Sin setup definido';
   const s = res.score.total;
 
-  container.innerHTML = `
+  // Avisos de la auditoría (sept 2026, datos reales): régimen BTC y PULLBACK.
+  let auditWarn = '';
+  const reg = window.btcRegime && window.btcRegime.state;
+  if (res.decision === 'ENTRAR' && reg && res.kind !== 'stock') {
+    const contra = res.dir === 'LONG' ? reg !== 'alcista' : reg !== 'bajista';
+    if (contra) auditWarn += `<div class="alert" style="margin-bottom:12px">🌊 <div><b>Contra el régimen BTC (${reg}).</b> La auditoría del motor mostró que operar contra la marea de BTC es donde se concentran las pérdidas — el motor Autónoma descartaría esta señal. Si igual la tomas, hazlo con tamaño reducido.</div></div>`;
+  }
+  if (res.decision === 'ENTRAR' && res.setup && res.setup.name === 'PULLBACK') {
+    auditWarn += `<div class="alert" style="margin-bottom:12px">📉 <div><b>Setup PULLBACK:</b> en la auditoría con datos reales rindió profit factor 0.55 (perdedor consistente). El motor Autónoma no lo opera por defecto; como señal manual, exígele confirmación extra o déjala pasar.</div></div>`;
+  }
+
+  container.innerHTML = auditWarn + `
     <div class="decision-banner ${decCls}">
       <div>
         <div class="decision-word">${decIcon} ${res.decision}${res.decision === 'ENTRAR' ? ' · ' + res.dir : ''}</div>
@@ -4391,7 +4441,7 @@ window.addEventListener('resize', () => { if (IPRO.active) drawIproChart(); });
 
 const AUTO = {
   running: false, timer: null, guardTimer: null, scanning: false,
-  cfg: { minScore: 72, minRR: 1.5, maxOpen: 3, maxTradesDay: 6, maxDailyLossPct: 2, pauseAfterLosses: 2, universe: 20, intervalMin: 10, horizon: 'intra' },
+  cfg: { minScore: 72, minRR: 1.5, maxOpen: 3, maxTradesDay: 6, maxDailyLossPct: 2, pauseAfterLosses: 2, universe: 20, intervalMin: 10, horizon: 'intra', regimeFilter: true, allowPullback: false, allowShorts: false },
   guard: { date: null, halted: false, reason: '', tradesToday: 0 },
   log: [],
 };
@@ -4496,6 +4546,24 @@ async function autoScanOnce(manual = false) {
           const [h4, h1] = [await getKlines(sym, '4h', 300), await getKlines(sym, '1h', 300)];
           const res = E.analyzeAsset({ h4, h1 }, { btcContext: { ...btc, symbolIsAlt: sym !== 'BTCUSDT' }, now: nowStr() });
           if (!res.error && res.decision === 'ENTRAR' && res.score.total >= AUTO.cfg.minScore && res.plan.rr1 >= AUTO.cfg.minRR) {
+            const setupName = res.setup ? res.setup.name : '';
+            // Filtros validados con la auditoría (datos reales, 6 pares × 80 días):
+            // 1) Régimen BTC: solo LONG con BTC sobre su EMA200-1H, solo SHORT debajo.
+            if (AUTO.cfg.regimeFilter && btc.regime) {
+              const ok = res.dir === 'LONG' ? btc.regime === 'alcista' : btc.regime === 'bajista';
+              if (!ok) { autoLog(`✋ ${sym} ${res.dir} (score ${res.score.total}) descartada: va contra el régimen BTC (${btc.regime}). La auditoría mostró que operar contra el régimen es donde el motor pierde.`, 'muted'); continue; }
+            }
+            // 2) SHORT: incluso a favor del régimen, PF 0.67 en la auditoría
+            //    (y en la testnet spot no se ejecutan). Excluidos por defecto.
+            if (!AUTO.cfg.allowShorts && res.dir === 'SHORT') {
+              autoLog(`✋ ${sym} SHORT (score ${res.score.total}) descartada: los cortos rindieron PF 0.67 en la auditoría. Puedes reactivarlos en las reglas.`, 'muted');
+              continue;
+            }
+            // 3) PULLBACK: PF 0.55 en la auditoría — excluido salvo que lo permitas.
+            if (!AUTO.cfg.allowPullback && setupName === 'PULLBACK') {
+              autoLog(`✋ ${sym} PULLBACK (score ${res.score.total}) descartada: esta estrategia rindió PF 0.55 en la auditoría. Puedes reactivarla en las reglas del motor.`, 'muted');
+              continue;
+            }
             found.push({ sym, res });
           }
         } catch (e) { }
@@ -4616,6 +4684,22 @@ function autoBindConfig() {
     });
   }
 }
+
+// toggles de la auditoría (checkboxes)
+(() => {
+  const pairsCk = [['acRegime', 'regimeFilter'], ['acPullback', 'allowPullback'], ['acShorts', 'allowShorts']];
+  for (const [id, key] of pairsCk) {
+    const el = $('#' + id);
+    if (!el) continue;
+    el.checked = !!AUTO.cfg[key];
+    el.addEventListener('change', () => {
+      AUTO.cfg[key] = el.checked;
+      autoSave();
+      if (key === 'regimeFilter') toast(el.checked ? 'Filtro de régimen BTC activado: el motor solo opera a favor de la marea.' : '⚠️ Filtro de régimen desactivado: la auditoría mostró que sin él, el motor pierde en mercados hostiles.', el.checked ? 'green' : 'red');
+      if (key === 'allowPullback' && el.checked) toast('⚠️ PULLBACK reactivado: en la auditoría rindió PF 0.55 (pierde). Bajo tu responsabilidad.', 'red');
+    });
+  }
+})();
 
 // wiring
 autoBindConfig();
@@ -6702,6 +6786,7 @@ const Turbo = (() => {
     if (!TB.on || scanning || TB.positions.length >= MAX_OPEN || !guardCheck()) return;
     scanning = true;
     try {
+      try { await getBtcContext(); } catch (e) { }
       const tickers = await getAllTickers();
       const universe = tickers
         .filter(t => t.symbol.endsWith('USDT') && !/UP|DOWN|BULL|BEAR|USDC|FDUSD|TUSD|EUR|DAI|PAX/.test(t.symbol.replace('USDT', '')))
@@ -6717,6 +6802,14 @@ const Turbo = (() => {
           res.__px = k15[k15.length - 1].c;
         } catch (e) { continue; }
         if (res.error || res.decision !== 'ENTRAR' || res.score.total < +TB.cfg.minScore) continue;
+        // Filtros de la auditoría: a 20x son aún más importantes.
+        const setupName = res.setup ? res.setup.name : '';
+        if (setupName === 'PULLBACK') { log(`✋ ${sym} PULLBACK descartada (PF 0.55 en auditoría — a 20x, impensable).`); continue; }
+        if (res.dir === 'SHORT') { log(`✋ ${sym} SHORT descartada (PF 0.67 en auditoría — a 20x el Turbo solo opera largos).`); continue; }
+        const reg = window.btcRegime && window.btcRegime.state;
+        if (reg && !(res.dir === 'LONG' ? reg === 'alcista' : reg === 'bajista')) {
+          log(`✋ ${sym} ${res.dir} descartada: contra el régimen BTC (${reg}).`); continue;
+        }
         openPos(sym, res);
       }
     } catch (e) { log('⚠ Escaneo turbo falló: ' + e.message, 'down'); }
