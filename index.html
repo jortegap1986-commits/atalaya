@@ -941,6 +941,26 @@ details.explain .body { margin-top: 8px; font-size: 13px; color: var(--ink-2); l
     <div class="tiny section-gap">Cómo ejecuta (v1): compra a mercado + orden OCO con TP1 y Stop Loss — la propia testnet gestiona la salida aunque cierres la app. Diferencias con la práctica: sin salidas parciales (todo sale en TP1 o SL) y los SHORT no se ejecutan en spot (quedan solo en práctica). El modo con dinero real no existe en esta versión: se construirá cuando tu historial muestre 30+ operaciones con profit factor ≥ 1.3.</div>
   </div>
 
+  <!-- ================= MOTOR 24/7 (puente) ================= -->
+  <div class="panel section-gap" id="m247Panel" style="display:none; border:2px solid #bfe3d0">
+    <h3>🛰 Motor 24/7 del puente <span id="m247Chip"></span></h3>
+    <p class="tiny" style="margin-bottom:12px">
+      El puente corre el ciclo autónomo <b>aunque cierres esta pestaña y aunque el Mac esté sin navegador</b> —
+      es el mismo motor de análisis, con las reglas de la auditoría (solo largos BREAKOUT, régimen BTC, correlación,
+      trailing, Guardián) sobre su propio libro de práctica. Si lo dejas encendido, apaga el motor de la pestaña para no duplicar.
+    </p>
+    <div class="grid g4" id="m247Stats"></div>
+    <div id="m247Positions" class="section-gap"></div>
+    <details class="section-gap"><summary style="cursor:pointer; font-weight:700; font-size:13.5px">📜 Historial y bitácora del motor 24/7</summary>
+      <div class="tbl-wrap section-gap"><table id="m247Hist"><thead><tr><th>Fecha</th><th>Par</th><th class="num">Neto</th><th class="num">R</th><th>Salida</th></tr></thead><tbody></tbody></table></div>
+      <div id="m247Log" style="max-height:200px; overflow-y:auto" class="section-gap"></div>
+    </details>
+    <div style="display:flex; gap:10px; margin-top:10px">
+      <button class="btn sm" id="m247Toggle">…</button>
+      <button class="btn ghost sm" id="m247Refresh">↻ Actualizar</button>
+    </div>
+  </div>
+
   <!-- ================= MODO TURBO (alto riesgo, 20x simulado) ================= -->
   <div class="panel section-gap" style="border:2px solid #f3d9b0; background:linear-gradient(180deg, rgba(217,119,6,.045), transparent 120px)">
     <h3>🔥 Modo Turbo · alto riesgo controlado <span id="tbChip"></span></h3>
@@ -963,7 +983,7 @@ details.explain .body { margin-top: 8px; font-size: 13px; color: var(--ink-2); l
             <select id="tbScratchMin"><option value="30">30 min → se cierra</option><option value="45" selected>45 min → se cierra</option><option value="60">60 min → se cierra</option></select></label>
         </div>
         <label class="switch" style="margin-top:6px"><input type="checkbox" id="tbToggle"><span class="sl-track"></span><span style="font-weight:700; font-size:14px">Encender Modo Turbo</span></label>
-        <div class="tiny section-gap">Guardián Turbo (fijo): pérdida máx. diaria <b>30% de la bolsa</b> · máx <b>10 ops/día</b> · máx <b>2 posiciones</b> · pausa tras <b>4 pérdidas seguidas</b> · SL nunca más lejos del 1.2% (a 20x = 24% del margen).</div>
+        <div class="tiny section-gap">Guardián Turbo (fijo): pérdida máx. diaria <b>30% de la bolsa</b> · máx <b>10 ops/día</b> · máx <b>2 posiciones</b> · pausa tras <b>4 pérdidas seguidas</b> · riesgo por operación siempre <b>24% del margen</b> (apalancamiento efectivo se ajusta solo, nunca sobre 20x). Recuerda: escanea solo mientras esta pestaña esté abierta — el chip "Último escaneo" te dice si está vivo.</div>
       </div>
       <div>
         <div class="grid g2" id="tbStats"></div>
@@ -3394,14 +3414,26 @@ const Paper = (() => {
     pos.hiSince = Math.max(pos.hiSince || price, price);
     pos.loSince = Math.min(pos.loSince || price, price);
     const sign = pos.dir === 'LONG' ? 1 : -1;
-    // Cierre por tiempo: la tesis del análisis expiró sin tocar SL ni TP
+    // Cierre por tiempo INTELIGENTE (corrección sept 2026: el 75% de los
+    // cierres eran por tiempo y varios mataban posiciones ganadoras).
+    // Al vencer el plazo: si la posición NO está en profit, se cierra (capital
+    // libre); si SÍ está en profit, se protege en breakeven y se deja correr
+    // con trailing, extendiendo el plazo — nunca se mata a un ganador por reloj.
     if (pos.expiry && Date.now() > pos.expiry) {
-      closePart(pos, pos.qtyOpen, price * (1 - sign * SLIP), 'Cierre por tiempo (tesis expirada)');
-      return;
+      const rdT = Math.abs(pos.entry - (pos.slOrig != null ? pos.slOrig : pos.sl)) || 1e-9;
+      const rNow = sign * (price - pos.entry) / rdT;
+      if (rNow < 0.2) {
+        closePart(pos, pos.qtyOpen, price * (1 - sign * SLIP), 'Cierre por tiempo (tesis expirada)');
+        return;
+      }
+      pos.expiry = Date.now() + 6 * 3600e3;
+      pos.trailForce = true;
+      if (sign * (pos.sl - pos.entry) < 0) pos.sl = pos.entry;
+      toast(`${pos.sym}: venció el plazo pero va ganando (+${rNow.toFixed(2)}R) — stop protegido en entrada y trailing activo. Se deja correr.`, 'green');
     }
-    // Trailing dinámico tras TP1 (si está activado): el stop persigue al precio
-    // a 1.2R del extremo favorable — deja correr al ganador, protege lo ganado.
-    if (pos.partial && store.get('atalaya_trail') !== '0') {
+    // Trailing dinámico (tras TP1, o forzado al extender un ganador por tiempo):
+    // el stop persigue al precio a 1.2R del extremo — deja correr, protege lo ganado.
+    if ((pos.partial || pos.trailForce) && store.get('atalaya_trail') !== '0') {
       const rd = Math.abs(pos.entry - (pos.slOrig != null ? pos.slOrig : pos.sl)) || 1e-9;
       const trail = sign === 1 ? pos.hiSince - 1.2 * rd : pos.loSince + 1.2 * rd;
       if (sign * (trail - pos.sl) > 0) pos.sl = trail;
@@ -3409,8 +3441,9 @@ const Paper = (() => {
     // Stop (con deslizamiento adverso)
     if (sign * (price - pos.sl) <= 0) {
       const fillP = pos.sl * (1 - sign * SLIP);
-      const trailed = pos.partial && sign * (pos.sl - pos.entry) > 0;
-      const reason = trailed ? 'Trailing stop (ganancia protegida)' : pos.partial ? 'Breakeven (SL en entrada)' : 'Stop Loss';
+      const protectd = pos.partial || pos.trailForce;
+      const trailed = protectd && sign * (pos.sl - pos.entry) > 0;
+      const reason = trailed ? 'Trailing stop (ganancia protegida)' : protectd ? 'Breakeven (SL en entrada)' : 'Stop Loss';
       closePart(pos, pos.qtyOpen, fillP, reason);
       return;
     }
@@ -4539,6 +4572,22 @@ async function autoScanOnce(manual = false) {
 
     const found = [];
     const queue = [...pairs];
+    // --- Control de correlación (sept 2026): retornos log 1H de las últimas
+    // 120 velas. No se abre una posición cuyos retornos correlacionen > 0.85
+    // con una ya abierta: parecen dos apuestas, pero son la misma.
+    const rets = (kl) => { const out = []; for (let i = Math.max(1, kl.length - 120); i < kl.length; i++) out.push(Math.log(kl[i].c / kl[i - 1].c)); return out; };
+    const pearson = (a, b) => {
+      const n = Math.min(a.length, b.length); if (n < 30) return 0;
+      const ax = a.slice(-n), bx = b.slice(-n);
+      const ma = ax.reduce((x, y) => x + y, 0) / n, mb = bx.reduce((x, y) => x + y, 0) / n;
+      let num = 0, da = 0, db = 0;
+      for (let i = 0; i < n; i++) { const u = ax[i] - ma, v = bx[i] - mb; num += u * v; da += u * u; db += v * v; }
+      return da && db ? num / Math.sqrt(da * db) : 0;
+    };
+    const corrRef = {}; // sym → retornos de posiciones abiertas
+    for (const p of s.positions.filter(p => p.kind !== 'stock')) {
+      try { corrRef[p.sym] = rets(await getKlines(p.sym, '1h', 130)); } catch (e) { }
+    }
     async function worker() {
       while (queue.length) {
         const sym = queue.shift();
@@ -4564,7 +4613,7 @@ async function autoScanOnce(manual = false) {
               autoLog(`✋ ${sym} PULLBACK (score ${res.score.total}) descartada: esta estrategia rindió PF 0.55 en la auditoría. Puedes reactivarla en las reglas del motor.`, 'muted');
               continue;
             }
-            found.push({ sym, res });
+            found.push({ sym, res, rets: rets(h1) });
           }
         } catch (e) { }
       }
@@ -4576,6 +4625,16 @@ async function autoScanOnce(manual = false) {
 
     for (const f of found) {
       if (!capacity || !budget || guardEvaluate().halted) break;
+      // Control de correlación: ¿esta candidata se mueve igual que algo ya abierto?
+      let corrMax = 0, corrCon = '';
+      for (const [osym, orets] of Object.entries(corrRef)) {
+        const c = pearson(f.rets, orets);
+        if (c > corrMax) { corrMax = c; corrCon = osym; }
+      }
+      if (corrMax > 0.85) {
+        autoLog(`✋ ${f.sym} (score ${f.res.score.total}) descartada: correlación ${corrMax.toFixed(2)} con ${corrCon} ya abierta — sería la misma apuesta dos veces.`, 'muted');
+        continue;
+      }
       const id = Paper.propose({
         symbol: f.sym, dir: f.res.dir, plan: f.res.plan, score: f.res.score,
         setup: f.res.setup, decisionReason: f.res.decisionReason,
@@ -4587,6 +4646,7 @@ async function autoScanOnce(manual = false) {
       if (opened) {
         capacity--; budget--;
         AUTO.guard.tradesToday++;
+        corrRef[f.sym] = f.rets; // las siguientes candidatas del mismo escaneo se comparan también contra esta
         autoSave();
         autoLog(`🤖 ABIERTA ${f.res.dir} ${f.sym} @ ${fmtPrice(opened.entry)} · ${f.res.setup ? f.res.setup.name : ''} score ${f.res.score.total} · SL ${fmtPrice(opened.sl)} · TP1 ${fmtPrice(opened.tp1)} · riesgo $${opened.riskMoney.toFixed(2)}`, f.res.dir === 'LONG' ? 'up' : 'down');
         if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
@@ -4925,6 +4985,80 @@ function wireLivePanel() {
 }
 wireLivePanel();
 window.LiveExec = { checkBridge, state: () => LIVE, liveOpen, liveClose };
+
+/* =====================================================================
+   MOTOR 24/7 — panel cliente: lee el estado del motor que corre DENTRO
+   del puente (no necesita pestaña). Solo visible cuando hay puente.
+   ===================================================================== */
+const M247 = { data: null };
+
+async function m247Fetch() {
+  const panel = $('#m247Panel');
+  if (!panel) return;
+  if (!BRIDGE_POSSIBLE) { panel.style.display = 'none'; return; }
+  try {
+    const r = await fetch(BRIDGE_URL + '/motor', { signal: AbortSignal.timeout(4000) });
+    M247.data = await r.json();
+    panel.style.display = '';
+    m247Render();
+  } catch (e) { panel.style.display = 'none'; }
+}
+
+function m247Render() {
+  const d = M247.data;
+  if (!d) return;
+  const chip = $('#m247Chip');
+  const scanAge = d.lastScan ? Math.round((Date.now() - d.lastScan) / 60000) : null;
+  chip.innerHTML = !d.runtime
+    ? '<span class="chip warn">⚠ sin runtime JS en el Mac</span>'
+    : d.enabled
+      ? (d.guard && d.guard.halted ? '<span class="chip warn">🛑 EN PAUSA (Guardián)</span>' : '<span class="chip long" style="animation:pulse 2s infinite">● OPERANDO SIN PESTAÑA</span>')
+      : '<span class="chip">○ apagado</span>';
+  const pnl = d.equity - 1000;
+  const cst = (k, v, cls = '') => `<div class="panel" style="padding:10px 12px"><div class="tiny" style="text-transform:uppercase; letter-spacing:.06em; font-weight:700">${k}</div><div class="num ${cls}" style="font-size:17px; font-weight:700">${v}</div></div>`;
+  $('#m247Stats').innerHTML =
+    cst('Equity 24/7', '$' + d.equity.toFixed(2), pnl >= 0 ? 'up' : 'down') +
+    cst('Cerradas', `${d.history.length} · ${d.history.filter(h => h.net > 0).length}✓`) +
+    cst('Ops hoy', `${d.guard.tradesToday}/${d.cfg.maxTradesDay}`) +
+    cst('Último escaneo', scanAge == null ? 'aún no' : scanAge <= 12 ? 'hace ' + scanAge + ' min ✓' : 'hace ' + scanAge + ' min ⚠', scanAge != null && scanAge <= 12 ? 'up' : 'down');
+  $('#m247Positions').innerHTML = d.positions.length ? d.positions.map(p => {
+    const net = p.qtyOpen * ((p.lastPrice || p.entry) - p.entry) + (p.realizedParts || 0);
+    return `<div class="panel" style="padding:10px 13px; border-left:3px solid ${net >= 0 ? 'var(--long)' : 'var(--short)'}">
+      <b>${esc(p.sym.replace('USDT', ''))}</b> <b class="up">LONG</b>
+      <span class="num ${net >= 0 ? 'up' : 'down'}" style="font-weight:700">${net >= 0 ? '+' : ''}$${net.toFixed(2)}</span>
+      <span class="tiny num"> · in ${fmtPrice(p.entry)} · SL ${fmtPrice(p.sl)} · ${esc(p.setup || '')} ${p.partial ? '· TP1 ✓' : ''}${p.trailForce ? ' · trailing' : ''}</span></div>`;
+  }).join('') : '<div class="tiny">Sin posiciones del motor 24/7.</div>';
+  $('#m247Hist tbody').innerHTML = d.history.slice(0, 25).map(h => `<tr>
+    <td class="num">${new Date(h.ts).toLocaleString('es-CL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })}</td>
+    <td><b>${esc(h.sym.replace('USDT', ''))}</b></td>
+    <td class="num ${h.net >= 0 ? 'up' : 'down'}"><b>${h.net >= 0 ? '+' : ''}$${h.net.toFixed(2)}</b></td>
+    <td class="num">${h.r != null ? (h.r >= 0 ? '+' : '') + h.r.toFixed(2) : '—'}</td>
+    <td class="tiny">${esc(h.reason)}</td></tr>`).join('') || '<tr><td colspan="5" class="tiny">Sin cierres aún.</td></tr>';
+  $('#m247Log').innerHTML = (d.log || []).map(l => `<div class="tiny" style="padding:3px 0; border-bottom:1px solid var(--line-2)"><span class="num">${new Date(l.t).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</span> <span class="${l.kind === 'up' ? 'up' : l.kind === 'down' ? 'down' : ''}">${esc(l.msg)}</span></div>`).join('');
+  const tg = $('#m247Toggle');
+  tg.textContent = d.enabled ? '⏸ Apagar motor 24/7' : '▶ Encender motor 24/7';
+  tg.className = d.enabled ? 'btn ghost sm' : 'btn good sm';
+}
+
+(function wireM247() {
+  const tg = $('#m247Toggle');
+  if (!tg) return;
+  tg.addEventListener('click', async () => {
+    if (!M247.data) return;
+    try {
+      const r = await fetch(BRIDGE_URL + '/motor/toggle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: !M247.data.enabled }) });
+      const j = await r.json();
+      toast(j.enabled ? '🛰 Motor 24/7 encendido: opera aunque cierres la pestaña.' : 'Motor 24/7 apagado.', j.enabled ? 'green' : 'blue');
+      m247Fetch();
+    } catch (e) { toast('No pude hablar con el puente.', 'red'); }
+  });
+  $('#m247Refresh').addEventListener('click', m247Fetch);
+  document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => {
+    if (b.dataset.view === 'autonoma') m247Fetch();
+  }));
+  setTimeout(m247Fetch, 1500);
+  setInterval(m247Fetch, 60000);
+})();
 </script>
 <script>
 /* =====================================================================
@@ -6785,9 +6919,12 @@ const Turbo = (() => {
   async function scanOnce() {
     if (!TB.on || scanning || TB.positions.length >= MAX_OPEN || !guardCheck()) return;
     scanning = true;
+    TB.lastScanAt = Date.now(); save();
     try {
       try { await getBtcContext(); } catch (e) { }
-      const tickers = await getAllTickers();
+      let tickers;
+      try { tickers = await getAllTickers(); }
+      catch (e) { await new Promise(r => setTimeout(r, 3000)); tickers = await getAllTickers(); }
       const universe = tickers
         .filter(t => t.symbol.endsWith('USDT') && !/UP|DOWN|BULL|BEAR|USDC|FDUSD|TUSD|EUR|DAI|PAX/.test(t.symbol.replace('USDT', '')))
         .sort((a, b) => +b.quoteVolume - +a.quoteVolume).slice(0, 10)
@@ -6822,22 +6959,29 @@ const Turbo = (() => {
     const sign = res.dir === 'LONG' ? 1 : -1;
     let sl = res.plan.sl;
     const dist = Math.abs(entry - sl) / entry;
-    if (dist > MAX_SL_PCT) { log(`✋ ${sym} ${res.dir} descartada: SL a ${(dist * 100).toFixed(2)}% — demasiado lejos para 20x (máx 1.2%).`); return; }
+    // Margen dinámico (corrección sept 2026): antes se exigía SL ≤ 1.2% y casi
+    // ninguna señal de 15m calificaba — el Turbo nunca abría. Ahora el riesgo
+    // por operación es SIEMPRE 24% del margen: si el SL está lejos, se usa
+    // menos apalancamiento efectivo (nunca más de 20x). Misma pérdida máxima,
+    // sin descartar señales válidas.
+    if (dist > 0.035) { log(`✋ ${sym} ${res.dir} descartada: SL a ${(dist * 100).toFixed(2)}% — demasiado lejos incluso con margen dinámico (máx 3.5%).`); return; }
     if (sign * (entry - sl) <= 0) return;
     const margin = TB.pot * (+TB.cfg.marginPct / 100);
     if (margin < 10 || margin > TB.pot * 0.5) { log('✋ Bolsa insuficiente para abrir con el margen configurado.'); return; }
-    const notional = margin * LEV;
+    let notional = Math.min(margin * LEV, (0.24 * margin) / dist);
+    const effLev = notional / margin;
     const qty = notional / entry;
-    const liq = entry * (1 - sign * LIQ_DIST);
+    const liqDist = Math.max(0.02, (margin / notional) * 0.95);
+    const liq = entry * (1 - sign * liqDist);
     const pos = {
       id: 'tb' + Date.now().toString(36), sym, dir: res.dir, entry, sl, slOrig: sl,
-      qty, margin, notional, liq, opened: Date.now(), score: res.score.total,
+      qty, margin, notional, liq, effLev, opened: Date.now(), score: res.score.total,
       setup: res.setup ? res.setup.name : '—', lastPrice: entry, hi: entry, lo: entry, feeIn: notional * TAKER,
     };
     TB.positions.push(pos);
     TB.guard.tradesToday++;
     save();
-    log(`🔥 ABRE ${res.dir} ${sym} @ ${fmtPrice(entry)} · margen $${margin.toFixed(0)} × ${LEV}x = $${notional.toFixed(0)} · SL ${fmtPrice(sl)} · LIQUIDACIÓN ${fmtPrice(liq)} · score ${res.score.total}`, res.dir === 'LONG' ? 'up' : 'down');
+    log(`🔥 ABRE ${res.dir} ${sym} @ ${fmtPrice(entry)} · margen $${margin.toFixed(0)} × ${effLev.toFixed(1)}x efectivo = $${notional.toFixed(0)} · SL ${fmtPrice(sl)} (riesgo $${(qty * Math.abs(entry - sl)).toFixed(2)}) · LIQUIDACIÓN ${fmtPrice(liq)} · score ${res.score.total}`, res.dir === 'LONG' ? 'up' : 'down');
     cpSay(`🔥 <b>Turbo abrió</b> ${esc(sym.replace('USDT', ''))} ${esc(res.dir)} a ${LEV}x (margen $${margin.toFixed(0)}). Liquidación en ${fmtPrice(liq)}. Regla: sin profit en ${TB.cfg.scratchMin} min, se cierra sola.`, 'cp-alert', `Turbo: ${sym} ${res.dir} 20x`);
     try { toast(`🔥 Turbo: ${sym} ${res.dir} 20x abierta`, 'blue'); } catch (e) { }
   }
@@ -6921,11 +7065,13 @@ const Turbo = (() => {
     if (!el) return;
     const dayPnL = TB.pot - TB.potDayStart;
     const chip = (k, v, cls = '') => `<div class="panel" style="padding:10px 12px"><div class="tiny" style="text-transform:uppercase; letter-spacing:.06em; font-weight:700">${k}</div><div class="num ${cls}" style="font-size:17px; font-weight:700">${v}</div></div>`;
+    const scanAge = TB.lastScanAt ? Math.round((Date.now() - TB.lastScanAt) / 60000) : null;
     el.innerHTML =
       chip('Bolsa Turbo', '$' + TB.pot.toFixed(2), TB.pot >= TB.cfg.potInit ? 'up' : 'down') +
       chip('PnL de hoy', (dayPnL >= 0 ? '+' : '') + '$' + dayPnL.toFixed(2), dayPnL >= 0 ? 'up' : 'down') +
       chip('Ops hoy', `${TB.guard.tradesToday}/${MAX_TRADES_DAY}`) +
-      chip('Racha', TB.guard.lossStreak ? TB.guard.lossStreak + ' pérdidas ⚠' : 'limpia ✓');
+      chip('Racha', TB.guard.lossStreak ? TB.guard.lossStreak + ' pérdidas ⚠' : 'limpia ✓') +
+      chip('Último escaneo', scanAge == null ? 'nunca (enciéndelo con la pestaña abierta)' : scanAge < 5 ? 'hace ' + scanAge + ' min ✓' : 'hace ' + (scanAge > 120 ? Math.round(scanAge / 60) + ' h' : scanAge + ' min') + ' ⚠ pestaña cerrada', scanAge != null && scanAge < 5 ? 'up' : 'down');
     const st = $('#tbChip');
     if (st) st.innerHTML = TB.on
       ? (TB.guard.halted ? '<span class="chip warn">🛑 EN PAUSA (Guardián)</span>' : '<span class="chip long" style="animation:pulse 2s infinite">● OPERANDO</span>')
