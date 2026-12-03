@@ -61,6 +61,21 @@
   h3{margin:0 0 10px;font-size:15px}
   .ayuda{color:var(--suave);font-size:13px;margin-top:12px}
   .error{background:var(--rojo-f);color:var(--rojo);padding:12px 14px;border-radius:10px;margin-bottom:14px;display:none}
+  .medidor{height:10px;background:rgba(16,24,40,.10);border-radius:99px;margin-top:10px;overflow:hidden;max-width:420px}
+  .medidor i{display:block;height:100%;border-radius:99px;background:currentColor}
+  .medidor-eti{font-size:12px;margin-top:4px;opacity:.8}
+  .bloque{margin-bottom:14px}
+  .pasos{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+  .pasos li{border:1px solid var(--linea);border-radius:12px;padding:12px;background:#fbfcfd}
+  .pasos b.n{display:inline-flex;width:24px;height:24px;border-radius:50%;background:var(--acento);color:#fff;
+       align-items:center;justify-content:center;font-size:13px;margin-right:6px}
+  .pasos .t{font-weight:700}.pasos p{margin:6px 0 0;font-size:13.5px;color:#344054}
+  .prueba-cifras{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:12px 0}
+  .prueba-cifras div{background:#f6f7f9;border-radius:10px;padding:10px}
+  .prueba-cifras small{display:block;color:var(--suave);font-size:12px}
+  .prueba-cifras strong{font-size:19px}
+  .etiqueta{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;
+       background:#eaf3f8;color:var(--acento);padding:3px 8px;border-radius:6px;margin-bottom:6px}
   @media (max-width:760px){
     .fila{grid-template-columns:86px 1fr 74px}.fila .ocultar{display:none}
     .dos{grid-template-columns:1fr}
@@ -85,10 +100,12 @@
   <section id="p-fin">
     <div class="veredicto v-gris" id="fin-veredicto"><div class="luz"></div>
       <div><h2>Cargando datos…</h2><p>Leyendo tasas de financiamiento de Binance.</p></div></div>
+    <div class="tarjeta bloque" id="fin-prueba"></div>
+    <div class="tarjeta bloque" id="fin-pasos"></div>
     <div class="kpis" id="fin-kpis"></div>
     <div class="tarjeta">
       <div class="controles">
-        <label>Capital (USDT)<input id="fin-capital" type="number" value="1000" min="10"></label>
+        <label>Capital (USDT)<input id="fin-capital" type="number" value="200" min="10"></label>
         <label>Comisión spot (%)<input id="fin-cspot" type="number" value="0.1" step="0.005" min="0"></label>
         <label>Comisión futuros (%)<input id="fin-cfut" type="number" value="0.05" step="0.005" min="0"></label>
         <button class="boton" id="fin-boton" onclick="cargarFinanciamiento()">Actualizar</button>
@@ -232,13 +249,14 @@ async function cargarFinanciamiento(){
     const volumen = new Map(vol.map(v => [v.symbol, +v.quoteVolume]));
     const horas = new Map(intervalos.map(f => [f.symbol, +f.fundingIntervalHours]));
     const lista = indice.filter(c => spot.has(c.symbol) && (volumen.get(c.symbol) || 0) >= VOLUMEN_MIN && c.lastFundingRate)
-      .map(c => ({simbolo: c.symbol, tasa: +c.lastFundingRate, horas: horas.get(c.symbol) || 8, volumen: volumen.get(c.symbol)}))
+      .map(c => ({simbolo: c.symbol, precio: +c.markPrice, tasa: +c.lastFundingRate, horas: horas.get(c.symbol) || 8, volumen: volumen.get(c.symbol)}))
       .sort((a, b) => b.tasa * 24 / b.horas - a.tasa * 24 / a.horas).slice(0, CANTIDAD);
     const desde = Date.now() - DIAS * 86400000;
     const historiales = await Promise.all(lista.map(c =>
       leer(FUT, "/fapi/v1/fundingRate?symbol=" + c.simbolo + "&startTime=" + desde + "&limit=1000")
         .then(d => d.map(x => +x.fundingRate)).catch(() => [])));
     finDatos = lista.map((c, i) => ({c, tasas: historiales[i]}));
+    await actualizarPrueba();
     pintarFinanciamiento(); sello();
   }catch(e){
     mostrarError(e.message + ". Revisa tu conexión y vuelve a pulsar «Actualizar».");
@@ -254,17 +272,25 @@ function pintarFinanciamiento(){
     .sort((a, b) => b.neto - a.neto);
   if (!filas.length){ veredicto("fin-veredicto", "gris", "Sin datos", "Binance no devolvió monedas que cumplan los filtros."); return; }
   const m = filas[0];
-  const estable = m.positivos >= 0.85;
-  if (m.recupera !== null && m.recupera <= 3 && estable)
-    veredicto("fin-veredicto", "verde", "Hay oportunidad: " + m.simbolo.replace(BASE, ""),
-      "Recupera el costo en " + num(m.recupera, 1) + " días y la tasa ha sido estable. Revísala antes de que cambie.");
+  const nombre = m.simbolo.replace(BASE, "");
+  const estable = m.positivos >= REGLA_EST;
+  const entrar = m.recupera !== null && m.recupera <= REGLA_DIAS && estable;
+  const avance = m.recupera === null ? 0 : Math.min(1, REGLA_DIAS / m.recupera) * (estable ? 1 : 0.6);
+  const medidor = '<div class="medidor"><i style="width:' + (avance * 100).toFixed(0) + '%"></i></div>' +
+    '<div class="medidor-eti">Señal de entrada al ' + (avance * 100).toFixed(0) + '%. Se activa cuando una moneda recupera el costo en ' +
+    REGLA_DIAS + ' días o menos y su tasa fue positiva al menos el ' + pct(REGLA_EST, 0) + ' de las veces.</div>';
+  if (entrar)
+    veredicto("fin-veredicto", "verde", "ENTRAR: " + nombre,
+      "Recupera el costo en " + num(m.recupera, 1) + " días y la tasa ha sido estable. Sigue los pasos de abajo." + medidor);
   else if (m.recupera !== null && m.recupera <= 10)
-    veredicto("fin-veredicto", "ambar", "Atento: tasas intermedias",
-      "La mejor moneda (" + m.simbolo.replace(BASE, "") + ") recupera el costo en " + num(m.recupera, 1) + " días. Rinde solo si la mantienes varias semanas.");
+    veredicto("fin-veredicto", "ambar", "ESPERAR: falta poco",
+      "La mejor moneda (" + nombre + ") recupera el costo en " + num(m.recupera, 1) + " días. Todavía no alcanza la señal." + medidor);
   else
-    veredicto("fin-veredicto", "rojo", "Hoy no conviene",
-      "Las tasas están bajas. La mejor moneda (" + m.simbolo.replace(BASE, "") + ") tardaría " +
-      (m.recupera === null ? "indefinidamente" : num(m.recupera, 1) + " días") + " solo en cubrir el costo de entrar y salir.");
+    veredicto("fin-veredicto", "rojo", "ESPERAR: hoy no conviene",
+      "Las tasas están bajas. La mejor moneda (" + nombre + ") tardaría " +
+      (m.recupera === null ? "indefinidamente" : num(m.recupera, 1) + " días") + " solo en cubrir el costo de entrar y salir." + medidor);
+  finMejor = {m, capital, cSpot, cFut, entrar};
+  pintarPasos(); pintarPrueba();
   kpis("fin-kpis", [
     ["Mejor moneda", m.simbolo.replace(BASE, ""), "tasa actual " + pct(m.tasa, 4) + " cada " + m.horas + " h"],
     ["Recupera el costo en", m.recupera === null ? "—" : num(m.recupera, 1) + " días", "costo de entrar y salir: " + num(m.costo) + " USDT"],
@@ -282,6 +308,91 @@ function pintarFinanciamiento(){
       '<div class="num ocultar"><span class="chip ' + chip + '">' + pct(f.positivos, 0) + " positivo</span></div></div>";
   }).join("");
 }
+
+/* ----- Cómo entrar y operación de prueba ----- */
+const REGLA_DIAS = 3, REGLA_EST = 0.85, CLAVE_PRUEBA = "panel_arbitraje_prueba";
+let finMejor = null, pruebaMem = null;
+
+function leerPrueba(){
+  try{ const t = localStorage.getItem(CLAVE_PRUEBA); if (t) pruebaMem = JSON.parse(t); }catch(e){}
+  return pruebaMem;
+}
+function guardarPrueba(p){
+  pruebaMem = p;
+  try{ p ? localStorage.setItem(CLAVE_PRUEBA, JSON.stringify(p)) : localStorage.removeItem(CLAVE_PRUEBA); }catch(e){}
+}
+function cantidad(v){ return v >= 100 ? num(v, 2) : v >= 1 ? num(v, 3) : num(v, 5); }
+
+function pintarPasos(){
+  if (!finMejor) return;
+  const {m, capital, cSpot, cFut, entrar} = finMejor, nombre = m.simbolo.replace(BASE, "");
+  const mitad = capital / 2, unidades = m.precio ? mitad / m.precio : 0;
+  const pasos = [
+    ["Reparte el capital", "De tus " + num(capital, 0) + " USDT, deja " + num(mitad, 0) + " en la billetera Spot y transfiere " +
+      num(mitad, 0) + " a la billetera de Futuros USDⓈ-M."],
+    ["Compra en Spot", "Compra " + num(mitad, 0) + " USDT de " + nombre + " en el par " + m.simbolo + ": unas " + cantidad(unidades) +
+      " unidades al precio actual (" + cantidad(m.precio) + " USDT)."],
+    ["Abre el corto en Futuros", "En el contrato " + m.simbolo + " perpetuo pon el apalancamiento en 1x y vende (corto) la misma cantidad: " +
+      cantidad(unidades) + " " + nombre + ". Así el precio deja de afectarte."],
+    ["Cobra la tasa", "Cada " + m.horas + " horas Binance abona la tasa en tu billetera de Futuros. Hoy es " + pct(m.tasa, 4) +
+      " por cobro. Revisa el panel una vez al día."],
+    ["Cuándo salir", "Sal si la tasa se vuelve negativa o el panel deja de mostrar esta moneda arriba. Para salir, cierra el corto y vende el " +
+      nombre + " de Spot, las dos cosas seguidas."]];
+  $("fin-pasos").innerHTML = '<span class="etiqueta">Cómo entrar</span><h3>Pasos con ' + num(capital, 0) + " USDT en " + nombre +
+    (entrar ? "" : " (hoy la señal dice esperar)") + '</h3><ol class="pasos">' +
+    pasos.map((p, i) => '<li><b class="n">' + (i + 1) + '</b><span class="t">' + p[0] + "</span><p>" + p[1] + "</p></li>").join("") +
+    '</ol><p class="ayuda">Costo total de entrar y salir: ' + num(m.costo) + " USDT (" + pct(cSpot, 2) + " por operación en Spot y " +
+    pct(cFut, 2) + " en Futuros). Esta guía describe la mecánica; el panel no envía órdenes.</p>";
+}
+
+async function actualizarPrueba(){
+  const p = leerPrueba(); if (!p) return;
+  try{
+    const d = await leer(FUT, "/fapi/v1/fundingRate?symbol=" + p.simbolo + "&startTime=" + p.entrada + "&limit=1000");
+    const cobros = d.filter(x => +x.fundingTime > p.entrada);
+    p.cobros = cobros.length;
+    p.cobrado = (p.capital / 2) * cobros.reduce((a, x) => a + (+x.fundingRate), 0);
+    guardarPrueba(p);
+  }catch(e){}
+}
+
+function pintarPrueba(){
+  const p = leerPrueba(), caja = $("fin-prueba");
+  if (!p){
+    if (!finMejor) return;
+    const {m, capital, entrar} = finMejor, nombre = m.simbolo.replace(BASE, "");
+    caja.innerHTML = '<span class="etiqueta">Dinero de prueba</span><h3>Practica sin arriesgar nada</h3>' +
+      '<p style="margin:0 0 12px">Abre una operación simulada con ' + num(capital, 0) + " USDT ficticios en " + nombre +
+      ". El panel irá sumando las tasas reales que Binance pague desde ese momento, para que veas cuánto habrías ganado o perdido." +
+      (entrar ? "" : " <b>La señal hoy dice esperar</b>: puedes entrar igual para aprender la mecánica, pero lo esperable es una pérdida pequeña.") +
+      '</p><button class="boton" onclick="entrarPrueba()">Entrar con ' + num(capital, 0) + " USDT de prueba en " + nombre + "</button>";
+    return;
+  }
+  const nombre = p.simbolo.replace(BASE, ""), horas = (Date.now() - p.entrada) / 3600000;
+  const cobrado = p.cobrado || 0, neto = cobrado - p.costo, cubre = p.costo ? Math.max(0, Math.min(1, cobrado / p.costo)) : 0;
+  const tiempo = horas < 48 ? num(horas, 1) + " horas" : num(horas / 24, 1) + " días";
+  caja.innerHTML = '<span class="etiqueta">Operación de prueba abierta</span><h3>' + num(p.capital, 0) + " USDT ficticios en " + nombre + "</h3>" +
+    '<div class="prueba-cifras"><div><small>Tiempo dentro</small><strong>' + tiempo + "</strong></div>" +
+    "<div><small>Tasas cobradas (" + (p.cobros || 0) + ")</small><strong>" + signo(cobrado) + num(cobrado, 3) + " USDT</strong></div>" +
+    "<div><small>Costo de entrar y salir</small><strong>−" + num(p.costo, 2) + " USDT</strong></div>" +
+    '<div><small>Resultado si salieras ahora</small><strong style="color:' + (neto >= 0 ? "var(--verde)" : "var(--rojo)") + '">' +
+    signo(neto) + num(neto, 3) + " USDT</strong></div></div>" +
+    '<div class="barra"><i style="width:' + cubre * 100 + "%;background:" + (cubre >= 1 ? "var(--verde)" : "#e0a030") +
+    '"></i><span>costo recuperado: ' + pct(cubre, 0) + "</span></div>" +
+    '<p class="ayuda">Entraste el ' + new Date(p.entrada).toLocaleString("es-CL") + ". El resultado supone que el corto y la compra se compensan, " +
+    "así que solo cuentan las tasas y las comisiones. Se guarda en este navegador.</p>" +
+    '<button class="boton secundario" onclick="cerrarPrueba()">Cerrar operación de prueba</button>';
+}
+
+function entrarPrueba(){
+  if (!finMejor) return;
+  const {m, capital, cSpot, cFut} = finMejor;
+  guardarPrueba({simbolo: m.simbolo, capital, entrada: Date.now(), precio: m.precio,
+                 costo: (capital / 2) * 2 * (cSpot + cFut), cobrado: 0, cobros: 0});
+  pintarPrueba();
+}
+function cerrarPrueba(){ guardarPrueba(null); pintarPrueba(); }
+
 for (const id of ["fin-capital", "fin-cspot", "fin-cfut"]) $(id).addEventListener("input", pintarFinanciamiento);
 
 /* ----- Triangular ----- */
