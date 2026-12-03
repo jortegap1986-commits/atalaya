@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel de arbitraje · Binance</title>
+<style>
+  :root{
+    --fondo:#f6f7f9; --panel:#ffffff; --tinta:#14181f; --suave:#667085; --linea:#e4e7ec;
+    --acento:#0b6e99; --verde:#12805c; --verde-f:#e3f5ee; --ambar:#b26a00; --ambar-f:#fdf1dc;
+    --rojo:#c0392b; --rojo-f:#fdeceA; --radio:14px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--fondo);color:var(--tinta);
+       font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .marco{max-width:1080px;margin:0 auto;padding:20px 16px 60px}
+  header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:16px}
+  h1{font-size:22px;margin:0;letter-spacing:-.01em}
+  .sub{color:var(--suave);font-size:13px}
+  .pestanas{display:flex;gap:6px;background:#e9ecf1;padding:4px;border-radius:12px}
+  .pestanas button{border:0;background:transparent;padding:9px 16px;border-radius:9px;font:inherit;
+       font-weight:600;color:var(--suave);cursor:pointer}
+  .pestanas button.activa{background:var(--panel);color:var(--tinta);box-shadow:0 1px 3px rgba(16,24,40,.12)}
+  .tarjeta{background:var(--panel);border:1px solid var(--linea);border-radius:var(--radio);padding:16px}
+  .veredicto{display:flex;gap:14px;align-items:center;padding:18px;border-radius:var(--radio);margin-bottom:14px;border:1px solid}
+  .veredicto .luz{width:44px;height:44px;border-radius:50%;flex:none}
+  .veredicto h2{margin:0 0 2px;font-size:19px}
+  .veredicto p{margin:0;color:var(--tinta);opacity:.85}
+  .v-rojo{background:var(--rojo-f);border-color:#f3c5bf}.v-rojo .luz{background:var(--rojo)}
+  .v-ambar{background:var(--ambar-f);border-color:#f2d7a4}.v-ambar .luz{background:var(--ambar)}
+  .v-verde{background:var(--verde-f);border-color:#b4e2cf}.v-verde .luz{background:var(--verde)}
+  .v-gris{background:#eef0f3;border-color:var(--linea)}.v-gris .luz{background:#98a2b3}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:14px}
+  .kpi .eti{font-size:12px;color:var(--suave);text-transform:uppercase;letter-spacing:.04em}
+  .kpi .val{font-size:26px;font-weight:700;letter-spacing:-.02em;margin-top:2px}
+  .kpi .nota{font-size:12px;color:var(--suave)}
+  .controles{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-bottom:14px}
+  label{font-size:12px;color:var(--suave);display:flex;flex-direction:column;gap:4px}
+  input{font:inherit;padding:8px 10px;border:1px solid var(--linea);border-radius:9px;width:120px;background:#fff}
+  .boton{border:0;background:var(--acento);color:#fff;font:inherit;font-weight:600;padding:10px 18px;border-radius:10px;cursor:pointer}
+  .boton.secundario{background:#e9ecf1;color:var(--tinta)}
+  .boton:disabled{opacity:.5;cursor:default}
+  .fila{display:grid;grid-template-columns:110px 1fr 96px 86px 104px;gap:12px;align-items:center;
+        padding:11px 0;border-top:1px solid var(--linea)}
+  .fila.cab{border-top:0;padding-top:0;font-size:12px;color:var(--suave);text-transform:uppercase;letter-spacing:.04em}
+  .moneda{font-weight:700}
+  .moneda small{display:block;font-weight:400;color:var(--suave);font-size:12px}
+  .barra{position:relative;height:22px;background:#eef0f3;border-radius:6px;overflow:hidden}
+  .barra i{position:absolute;left:0;top:0;bottom:0;border-radius:6px}
+  .barra span{position:absolute;left:8px;top:2px;font-size:12px;font-weight:600}
+  .num{text-align:right;font-variant-numeric:tabular-nums}
+  .chip{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600}
+  .c-verde{background:var(--verde-f);color:var(--verde)}.c-ambar{background:var(--ambar-f);color:var(--ambar)}
+  .c-rojo{background:var(--rojo-f);color:var(--rojo)}
+  canvas{width:100%;height:240px;display:block}
+  table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+  th,td{text-align:left;padding:8px 6px;border-top:1px solid var(--linea)}
+  th{font-size:12px;color:var(--suave);text-transform:uppercase;letter-spacing:.04em;border-top:0}
+  td.num,th.num{text-align:right}
+  .dos{display:grid;grid-template-columns:1.4fr 1fr;gap:14px;margin-top:14px}
+  h3{margin:0 0 10px;font-size:15px}
+  .ayuda{color:var(--suave);font-size:13px;margin-top:12px}
+  .error{background:var(--rojo-f);color:var(--rojo);padding:12px 14px;border-radius:10px;margin-bottom:14px;display:none}
+  @media (max-width:760px){
+    .fila{grid-template-columns:86px 1fr 74px}.fila .ocultar{display:none}
+    .dos{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+<div class="marco">
+  <header>
+    <div>
+      <h1>Panel de arbitraje · Binance</h1>
+      <div class="sub">Simulación con datos públicos en vivo. No usa llaves ni envía órdenes. <span id="hora"></span></div>
+    </div>
+    <div class="pestanas">
+      <button id="t-fin" class="activa" onclick="verPestana('fin')">Financiamiento</button>
+      <button id="t-tri" onclick="verPestana('tri')">Triangular</button>
+    </div>
+  </header>
+  <div class="error" id="error"></div>
+
+  <!-- ================= FINANCIAMIENTO ================= -->
+  <section id="p-fin">
+    <div class="veredicto v-gris" id="fin-veredicto"><div class="luz"></div>
+      <div><h2>Cargando datos…</h2><p>Leyendo tasas de financiamiento de Binance.</p></div></div>
+    <div class="kpis" id="fin-kpis"></div>
+    <div class="tarjeta">
+      <div class="controles">
+        <label>Capital (USDT)<input id="fin-capital" type="number" value="1000" min="10"></label>
+        <label>Comisión spot (%)<input id="fin-cspot" type="number" value="0.1" step="0.005" min="0"></label>
+        <label>Comisión futuros (%)<input id="fin-cfut" type="number" value="0.05" step="0.005" min="0"></label>
+        <button class="boton" id="fin-boton" onclick="cargarFinanciamiento()">Actualizar</button>
+      </div>
+      <div class="fila cab"><div>Moneda</div><div>Cobrado en 7 días frente al costo de entrar y salir</div>
+        <div class="num">Recupera</div><div class="num ocultar">Anual</div><div class="num ocultar">Estabilidad</div></div>
+      <div id="fin-filas"></div>
+      <p class="ayuda"><b>Cómo leerlo:</b> la barra muestra cuánto del costo de entrar y salir habrías cubierto en 7 días.
+        Si llega al 100% o más, la semana habría dado ganancia. «Recupera» son los días que tarda en pagarse el costo.
+        «Estabilidad» es el porcentaje de cobros positivos: si es bajo, la tasa se da vuelta y pagas tú.
+        El capital se reparte mitad en spot y mitad como margen del corto, sin apalancar.</p>
+    </div>
+  </section>
+
+  <!-- ================= TRIANGULAR ================= -->
+  <section id="p-tri" style="display:none">
+    <div class="veredicto v-gris" id="tri-veredicto"><div class="luz"></div>
+      <div><h2>Escáner detenido</h2><p>Pulsa «Iniciar» para vigilar los triángulos USDT → A → B → USDT.</p></div></div>
+    <div class="kpis" id="tri-kpis"></div>
+    <div class="tarjeta">
+      <div class="controles">
+        <label>Capital por vuelta (USDT)<input id="tri-capital" type="number" value="1000" min="10"></label>
+        <label>Comisión por operación (%)<input id="tri-com" type="number" value="0.1" step="0.005" min="0"></label>
+        <button class="boton" id="tri-boton" onclick="alternarTriangular()">Iniciar</button>
+        <button class="boton secundario" onclick="reiniciarTriangular()">Reiniciar conteo</button>
+      </div>
+      <h3>Mejor ruta en cada lectura (ganancia neta %)</h3>
+      <canvas id="tri-grafico" height="240"></canvas>
+      <p class="ayuda">La línea punteada es el punto de equilibrio. Mientras la curva esté por debajo, toda vuelta pierde
+        dinero después de comisiones. Solo hay oportunidad cuando la curva cruza hacia la zona verde.</p>
+    </div>
+    <div class="dos">
+      <div class="tarjeta"><h3>Mejores rutas ahora</h3>
+        <table><thead><tr><th>Ruta</th><th class="num">Neto</th><th class="num">Cabe (USDT)</th></tr></thead>
+        <tbody id="tri-rutas"><tr><td colspan="3" class="sub">Sin datos todavía.</td></tr></tbody></table></div>
+      <div class="tarjeta"><h3>¿Y con otra comisión?</h3>
+        <table><thead><tr><th>Comisión por operación</th><th class="num">Oportunidades</th></tr></thead>
+        <tbody id="tri-escenarios"></tbody></table>
+        <p class="ayuda">Cuenta las rutas que habrían dado ganancia con cada nivel de comisión desde que iniciaste.</p></div>
+    </div>
+  </section>
+</div>
+
+<script>
+/* ============ LÓGICA (sin interfaz) ============ */
+const SPOT = ["https://api.binance.com", "https://data-api.binance.vision"];
+const FUT = ["https://fapi.binance.com"];
+const BASE = "USDT", UMBRAL = 0.0005, TOPE_MIN = 20, ESCENARIOS = [0.001, 0.00075, 0.0002, 0];
+
+async function leer(servidores, ruta){
+  let error;
+  for (const s of servidores){
+    try{
+      const r = await fetch(s + ruta);
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return await r.json();
+    }catch(e){ error = e; }
+  }
+  throw new Error("No se pudo leer " + ruta + " (" + error.message + ")");
+}
+
+function calcularFinanciamiento(c, tasas, capital, cSpot, cFut, dias){
+  const posicion = capital / 2;
+  const costo = posicion * 2 * (cSpot + cFut);
+  const suma = tasas.reduce((a, b) => a + b, 0);
+  const diario = tasas.length ? posicion * suma / dias : 0;
+  return Object.assign({}, c, {
+    suma, costo,
+    positivos: tasas.length ? tasas.filter(t => t > 0).length / tasas.length : 0,
+    neto: posicion * suma - costo,
+    cubre: costo > 0 ? posicion * suma / costo : 0,
+    recupera: diario > 0 ? costo / diario : null,
+    anual: diario * 365 / capital
+  });
+}
+
+function armarTriangulos(pares){
+  const hay = (x, y) => pares.has(x + "|" + y) || pares.has(y + "|" + x);
+  const rutas = [];
+  for (const clave of pares.keys()){
+    const [x, y] = clave.split("|");
+    if (x === BASE || y === BASE) continue;
+    if (hay(BASE, x) && hay(BASE, y)){ rutas.push([BASE, x, y]); rutas.push([BASE, y, x]); }
+  }
+  return rutas;
+}
+
+function convertir(origen, destino, pares, libro){
+  let sim = pares.get(destino + "|" + origen);
+  if (sim){ const t = libro.get(sim); if (!t || t[2] <= 0) return null; return [1 / t[2], t[3] * t[2]]; }
+  sim = pares.get(origen + "|" + destino);
+  if (sim){ const t = libro.get(sim); if (!t || t[0] <= 0) return null; return [t[0], t[1]]; }
+  return null;
+}
+
+function evaluar(ruta, pares, libro, comision){
+  const l1 = convertir(ruta[0], ruta[1], pares, libro);
+  const l2 = l1 && convertir(ruta[1], ruta[2], pares, libro);
+  const l3 = l2 && convertir(ruta[2], ruta[0], pares, libro);
+  if (!l3) return null;
+  const bruto = l1[0] * l2[0] * l3[0];
+  return { bruto: bruto - 1, neto: bruto * Math.pow(1 - comision, 3) - 1,
+           tope: Math.min(l1[1], l2[1] / l1[0], l3[1] / (l1[0] * l2[0])) };
+}
+
+/* ============ INTERFAZ ============ */
+const $ = id => document.getElementById(id);
+const pct = (v, d = 2) => (v * 100).toFixed(d).replace(".", ",") + "%";
+const num = (v, d = 2) => v.toLocaleString("es-CL", {minimumFractionDigits: d, maximumFractionDigits: d});
+const signo = v => (v > 0 ? "+" : "") ;
+
+function mostrarError(texto){ const e = $("error"); e.textContent = texto; e.style.display = texto ? "block" : "none"; }
+function sello(){ $("hora").textContent = "Actualizado " + new Date().toLocaleTimeString("es-CL"); }
+function veredicto(id, color, titulo, texto){
+  $(id).className = "veredicto v-" + color;
+  $(id).innerHTML = '<div class="luz"></div><div><h2>' + titulo + "</h2><p>" + texto + "</p></div>";
+}
+function kpis(id, lista){
+  $(id).innerHTML = lista.map(k => '<div class="tarjeta kpi"><div class="eti">' + k[0] + '</div><div class="val">' +
+    k[1] + '</div><div class="nota">' + (k[2] || "") + "</div></div>").join("");
+}
+function verPestana(p){
+  for (const x of ["fin", "tri"]){
+    $("p-" + x).style.display = x === p ? "" : "none";
+    $("t-" + x).classList.toggle("activa", x === p);
+  }
+  if (p === "tri") dibujar();
+}
+
+/* ----- Financiamiento ----- */
+let finDatos = null;   // candidatos con su historial, para recalcular sin volver a leer
+const DIAS = 7, VOLUMEN_MIN = 20e6, CANTIDAD = 15;
+
+async function cargarFinanciamiento(){
+  $("fin-boton").disabled = true; mostrarError("");
+  try{
+    const [info, indice, vol, intervalos] = await Promise.all([
+      leer(SPOT, "/api/v3/exchangeInfo"), leer(FUT, "/fapi/v1/premiumIndex"),
+      leer(FUT, "/fapi/v1/ticker/24hr"), leer(FUT, "/fapi/v1/fundingInfo").catch(() => [])]);
+    const spot = new Set(info.symbols.filter(s => s.status === "TRADING" && s.quoteAsset === BASE).map(s => s.symbol));
+    const volumen = new Map(vol.map(v => [v.symbol, +v.quoteVolume]));
+    const horas = new Map(intervalos.map(f => [f.symbol, +f.fundingIntervalHours]));
+    const lista = indice.filter(c => spot.has(c.symbol) && (volumen.get(c.symbol) || 0) >= VOLUMEN_MIN && c.lastFundingRate)
+      .map(c => ({simbolo: c.symbol, tasa: +c.lastFundingRate, horas: horas.get(c.symbol) || 8, volumen: volumen.get(c.symbol)}))
+      .sort((a, b) => b.tasa * 24 / b.horas - a.tasa * 24 / a.horas).slice(0, CANTIDAD);
+    const desde = Date.now() - DIAS * 86400000;
+    const historiales = await Promise.all(lista.map(c =>
+      leer(FUT, "/fapi/v1/fundingRate?symbol=" + c.simbolo + "&startTime=" + desde + "&limit=1000")
+        .then(d => d.map(x => +x.fundingRate)).catch(() => [])));
+    finDatos = lista.map((c, i) => ({c, tasas: historiales[i]}));
+    pintarFinanciamiento(); sello();
+  }catch(e){
+    mostrarError(e.message + ". Revisa tu conexión y vuelve a pulsar «Actualizar».");
+  }
+  $("fin-boton").disabled = false;
+}
+
+function pintarFinanciamiento(){
+  if (!finDatos) return;
+  const capital = +$("fin-capital").value || 1000;
+  const cSpot = (+$("fin-cspot").value || 0) / 100, cFut = (+$("fin-cfut").value || 0) / 100;
+  const filas = finDatos.map(d => calcularFinanciamiento(d.c, d.tasas, capital, cSpot, cFut, DIAS))
+    .sort((a, b) => b.neto - a.neto);
+  if (!filas.length){ veredicto("fin-veredicto", "gris", "Sin datos", "Binance no devolvió monedas que cumplan los filtros."); return; }
+  const m = filas[0];
+  const estable = m.positivos >= 0.85;
+  if (m.recupera !== null && m.recupera <= 3 && estable)
+    veredicto("fin-veredicto", "verde", "Hay oportunidad: " + m.simbolo.replace(BASE, ""),
+      "Recupera el costo en " + num(m.recupera, 1) + " días y la tasa ha sido estable. Revísala antes de que cambie.");
+  else if (m.recupera !== null && m.recupera <= 10)
+    veredicto("fin-veredicto", "ambar", "Atento: tasas intermedias",
+      "La mejor moneda (" + m.simbolo.replace(BASE, "") + ") recupera el costo en " + num(m.recupera, 1) + " días. Rinde solo si la mantienes varias semanas.");
+  else
+    veredicto("fin-veredicto", "rojo", "Hoy no conviene",
+      "Las tasas están bajas. La mejor moneda (" + m.simbolo.replace(BASE, "") + ") tardaría " +
+      (m.recupera === null ? "indefinidamente" : num(m.recupera, 1) + " días") + " solo en cubrir el costo de entrar y salir.");
+  kpis("fin-kpis", [
+    ["Mejor moneda", m.simbolo.replace(BASE, ""), "tasa actual " + pct(m.tasa, 4) + " cada " + m.horas + " h"],
+    ["Recupera el costo en", m.recupera === null ? "—" : num(m.recupera, 1) + " días", "costo de entrar y salir: " + num(m.costo) + " USDT"],
+    ["Neto en 7 días", signo(m.neto) + num(m.neto) + " USDT", "con " + num(capital, 0) + " USDT de capital"],
+    ["Anual proyectado", pct(m.anual, 1), "si la tasa de esta semana se mantuviera"]]);
+  $("fin-filas").innerHTML = filas.map(f => {
+    const ancho = Math.max(0, Math.min(1, f.cubre)) * 100;
+    const color = f.cubre >= 1 ? "var(--verde)" : f.cubre >= 0.5 ? "#e0a030" : "#e58b80";
+    const chip = f.positivos >= 0.85 ? "c-verde" : f.positivos >= 0.6 ? "c-ambar" : "c-rojo";
+    return '<div class="fila"><div class="moneda">' + f.simbolo.replace(BASE, "") + "<small>" + pct(f.tasa, 4) + " / " + f.horas + " h</small></div>" +
+      '<div class="barra"><i style="width:' + ancho + "%;background:" + color + '"></i><span>cubre ' + pct(Math.max(0, f.cubre), 0) +
+      " del costo · neto " + signo(f.neto) + num(f.neto) + " USDT</span></div>" +
+      '<div class="num">' + (f.recupera === null ? "nunca" : num(f.recupera, 1) + " d") + "</div>" +
+      '<div class="num ocultar">' + pct(f.anual, 1) + "</div>" +
+      '<div class="num ocultar"><span class="chip ' + chip + '">' + pct(f.positivos, 0) + " positivo</span></div></div>";
+  }).join("");
+}
+for (const id of ["fin-capital", "fin-cspot", "fin-cfut"]) $(id).addEventListener("input", pintarFinanciamiento);
+
+/* ----- Triangular ----- */
+let tri = {activo: false, pares: null, rutas: null, serie: [], lecturas: 0, hallazgos: 0, ganancia: 0,
+           mejor: null, conteo: ESCENARIOS.map(() => 0), reloj: null};
+
+function reiniciarTriangular(){
+  Object.assign(tri, {serie: [], lecturas: 0, hallazgos: 0, ganancia: 0, mejor: null, conteo: ESCENARIOS.map(() => 0)});
+  pintarTriangular([]); dibujar();
+}
+
+async function alternarTriangular(){
+  if (tri.activo){ tri.activo = false; clearTimeout(tri.reloj); $("tri-boton").textContent = "Iniciar"; pintarTriangular(null); return; }
+  mostrarError(""); $("tri-boton").disabled = true;
+  try{
+    if (!tri.pares){
+      const info = await leer(SPOT, "/api/v3/exchangeInfo");
+      tri.pares = new Map(info.symbols.filter(s => s.status === "TRADING" && s.isSpotTradingAllowed !== false)
+        .map(s => [s.baseAsset + "|" + s.quoteAsset, s.symbol]));
+      tri.rutas = armarTriangulos(tri.pares);
+    }
+    tri.activo = true; $("tri-boton").textContent = "Detener"; ciclo();
+  }catch(e){ mostrarError(e.message); }
+  $("tri-boton").disabled = false;
+}
+
+async function ciclo(){
+  if (!tri.activo) return;
+  try{
+    const datos = await leer(SPOT, "/api/v3/ticker/bookTicker");
+    const libro = new Map(datos.map(d => [d.symbol, [+d.bidPrice, +d.bidQty, +d.askPrice, +d.askQty]]));
+    const comision = (+$("tri-com").value || 0) / 100, capital = +$("tri-capital").value || 1000;
+    const vistas = [];
+    for (const ruta of tri.rutas){
+      const r = evaluar(ruta, tri.pares, libro, comision);
+      if (!r || r.tope < TOPE_MIN) continue;
+      ESCENARIOS.forEach((e, i) => { if ((r.bruto + 1) * Math.pow(1 - e, 3) - 1 >= UMBRAL) tri.conteo[i]++; });
+      if (r.neto >= UMBRAL){ tri.hallazgos++; tri.ganancia += Math.min(capital, r.tope) * r.neto; }
+      vistas.push({nombre: ruta.join(" › ") + " › " + BASE, neto: r.neto, tope: r.tope});
+    }
+    vistas.sort((a, b) => b.neto - a.neto);
+    tri.lecturas++;
+    if (vistas.length){
+      tri.serie.push(vistas[0].neto); if (tri.serie.length > 400) tri.serie.shift();
+      if (!tri.mejor || vistas[0].neto > tri.mejor.neto) tri.mejor = vistas[0];
+    }
+    pintarTriangular(vistas.slice(0, 6)); dibujar(); sello(); mostrarError("");
+  }catch(e){ mostrarError(e.message + ". Reintentando…"); }
+  tri.reloj = setTimeout(ciclo, 2000);
+}
+
+function pintarTriangular(top){
+  const com = (+$("tri-com").value || 0) / 100;
+  if (!tri.lecturas)
+    veredicto("tri-veredicto", "gris", tri.activo ? "Leyendo el mercado…" : "Escáner detenido",
+      "Pulsa «Iniciar» para vigilar los triángulos USDT → A → B → USDT.");
+  else if (tri.hallazgos === 0)
+    veredicto("tri-veredicto", "rojo", "Sin oportunidades hasta ahora",
+      tri.lecturas + " lecturas y ninguna ruta deja ganancia después de pagar " + pct(com * 3, 2) + " en comisiones." +
+      (tri.mejor ? " La mejor vista quedó en " + signo(tri.mejor.neto) + pct(tri.mejor.neto, 3) + "." : ""));
+  else
+    veredicto("tri-veredicto", "verde", tri.hallazgos + " oportunidades detectadas",
+      "Ganancia simulada: " + num(tri.ganancia) + " USDT. Recuerda que en la práctica hay que ejecutar las 3 órdenes antes de que el precio cambie.");
+  kpis("tri-kpis", [
+    ["Lecturas", String(tri.lecturas), tri.rutas ? tri.rutas.length + " triángulos vigilados" : "una cada 2 segundos"],
+    ["Oportunidades", String(tri.hallazgos), "con neto sobre " + pct(UMBRAL, 2)],
+    ["Mejor neto visto", tri.mejor ? signo(tri.mejor.neto) + pct(tri.mejor.neto, 3) : "—", tri.mejor ? tri.mejor.nombre : ""],
+    ["Ganancia simulada", num(tri.ganancia) + " USDT", "sumando todas las oportunidades"]]);
+  if (top){
+    $("tri-rutas").innerHTML = top.length ? top.map(v => "<tr><td>" + v.nombre + '</td><td class="num" style="color:' +
+      (v.neto >= 0 ? "var(--verde)" : "var(--rojo)") + ';font-weight:600">' + signo(v.neto) + pct(v.neto, 3) +
+      '</td><td class="num">' + num(v.tope, 0) + "</td></tr>").join("")
+      : '<tr><td colspan="3" class="sub">Sin datos todavía.</td></tr>';
+  }
+  $("tri-escenarios").innerHTML = ESCENARIOS.map((e, i) => "<tr><td>" + pct(e, 3) +
+    (i === 0 ? " (estándar)" : i === 1 ? " (pagando con BNB)" : i === 3 ? " (sin comisión)" : "") +
+    '</td><td class="num"><span class="chip ' + (tri.conteo[i] ? "c-verde" : "c-rojo") + '">' + tri.conteo[i] + "</span></td></tr>").join("");
+}
+
+function dibujar(){
+  const c = $("tri-grafico"); if (!c.offsetWidth) return;
+  const dpr = window.devicePixelRatio || 1, w = c.offsetWidth, h = 240;
+  c.width = w * dpr; c.height = h * dpr;
+  const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, w, h);
+  const s = tri.serie, izq = 56, der = 12, arr = 12, aba = 22;
+  let min = Math.min(-0.003, ...s), max = Math.max(0.001, ...s);
+  const margen = (max - min) * 0.12; min -= margen; max += margen;
+  const y = v => arr + (max - v) / (max - min) * (h - arr - aba);
+  const x = i => izq + (s.length > 1 ? i / (s.length - 1) : 0) * (w - izq - der);
+  g.fillStyle = "#e3f5ee"; g.fillRect(izq, arr, w - izq - der, y(0) - arr);            // zona de ganancia
+  g.fillStyle = "#fbf1f0"; g.fillRect(izq, y(0), w - izq - der, h - aba - y(0));        // zona de pérdida
+  g.font = "12px -apple-system,Segoe UI,Arial"; g.fillStyle = "#667085"; g.textAlign = "right"; g.textBaseline = "middle";
+  for (let i = 0; i <= 4; i++){
+    const v = min + (max - min) * i / 4;
+    g.fillText((v * 100).toFixed(2).replace(".", ",") + "%", izq - 8, y(v));
+    g.strokeStyle = "rgba(16,24,40,.06)"; g.beginPath(); g.moveTo(izq, y(v)); g.lineTo(w - der, y(v)); g.stroke();
+  }
+  g.setLineDash([6, 5]); g.strokeStyle = "#12805c"; g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(izq, y(0)); g.lineTo(w - der, y(0)); g.stroke(); g.setLineDash([]);
+  g.textAlign = "left"; g.fillStyle = "#12805c"; g.fillText("ganancia", izq + 8, Math.max(arr + 8, y(0) - 10));
+  g.fillStyle = "#c0392b"; g.fillText("pérdida", izq + 8, y(0) + 12);
+  if (s.length){
+    g.strokeStyle = "#0b6e99"; g.lineWidth = 2; g.lineJoin = "round"; g.beginPath();
+    s.forEach((v, i) => i ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v))); g.stroke();
+    g.fillStyle = "#0b6e99"; g.beginPath(); g.arc(x(s.length - 1), y(s[s.length - 1]), 4, 0, 6.3); g.fill();
+  } else {
+    g.fillStyle = "#98a2b3"; g.textAlign = "center"; g.fillText("Pulsa «Iniciar» para empezar a medir", w / 2, h / 2);
+  }
+}
+window.addEventListener("resize", dibujar);
+
+pintarTriangular([]);
+cargarFinanciamiento();
+</script>
+</body>
+</html>
